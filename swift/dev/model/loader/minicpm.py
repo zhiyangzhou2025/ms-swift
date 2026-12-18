@@ -12,6 +12,15 @@ def _whisper_attention_compat(module, args, output):
     return output
 
 
+def _align_audio_projection_input_dtype(module, args):
+    if not args or not torch.is_tensor(args[0]):
+        return None
+    weight = getattr(getattr(module, 'linear1', None), 'weight', None)
+    if weight is None or args[0].dtype == weight.dtype:
+        return None
+    return (args[0].to(dtype=weight.dtype), *args[1:])
+
+
 def _align_resampler_input_dtype(module, args):
     if not args or not torch.is_tensor(args[0]):
         return None
@@ -197,7 +206,16 @@ class MiniCPMO4_5Loader(MiniCPMOLoader):
         model = super().process_model(model)
         self._install_whisper_attention_compat(model)
         self._install_resampler_dtype_compat(model)
+        self._install_audio_projection_dtype_compat(model)
         return model
+
+    @staticmethod
+    def _install_audio_projection_dtype_compat(model):
+        projection = getattr(model, 'audio_projection_layer', None)
+        if projection is None or getattr(projection, '_swift_audio_projection_dtype_compat', False):
+            return
+        projection.register_forward_pre_hook(_align_audio_projection_input_dtype)
+        projection._swift_audio_projection_dtype_compat = True
 
     @staticmethod
     def _install_resampler_dtype_compat(model):
