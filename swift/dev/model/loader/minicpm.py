@@ -141,6 +141,41 @@ class MiniCPMO4_5Loader(MiniCPMOLoader):
     requires = ['timm', 'transformers==4.51.3', 'decord', 'soundfile', 'minicpmo-utils==1.0.6']
     models = [('OpenBMB/MiniCPM-o-4_5', 'openbmb/MiniCPM-o-4_5')]
 
+    def _resolve_load_model_cls(self):
+        """Transformers 5 expects composite models to register their tied-weight metadata in ``post_init``.
+
+        The remote ``MiniCPMO.__init__`` builds its children but does not call ``self.post_init()``.
+        Wrap only that constructor: ``from_pretrained`` loads checkpoint tensors after construction,
+        so any initialization performed by ``post_init`` is overwritten by the checkpoint weights.
+        """
+        model_cls = super()._resolve_load_model_cls()
+        config = getattr(self.model_info, 'config', None)
+        if config is None:
+            from transformers import AutoConfig
+
+            config = AutoConfig.from_pretrained(
+                self.model_info.model_dir, trust_remote_code=True, local_files_only=True)
+        class_reference = (getattr(config, 'auto_map', None) or {}).get('AutoModelForCausalLM')
+        if not class_reference:
+            return model_cls
+        from transformers.dynamic_module_utils import get_class_from_dynamic_module
+
+        remote_cls = get_class_from_dynamic_module(
+            class_reference, self.model_info.model_dir, local_files_only=True)
+        if getattr(remote_cls, '_swift_minicpmo_post_init', False):
+            return model_cls
+        original_init = remote_cls.__init__
+
+        def init_with_post_init(model, *args, **kwargs):
+            original_init(model, *args, **kwargs)
+            if not hasattr(model, 'all_tied_weights_keys'):
+                model.post_init()
+
+        init_with_post_init._swift_wrapped_init = original_init
+        remote_cls.__init__ = init_with_post_init
+        remote_cls._swift_minicpmo_post_init = True
+        return model_cls
+
 
 # ============================ MiniCPM text families ============================
 
