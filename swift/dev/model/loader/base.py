@@ -1019,24 +1019,9 @@ class ModelLoader:
 
             DynamicCache.get_usable_length = get_usable_length
 
-        if not getattr(DynamicCache.get_max_length, '_swift_unbounded_none', False):
-            origin_get_max_length = DynamicCache.get_max_length
-
-            def get_max_length(self, *args, **kwargs):
-                # Same -1 -> None contract as get_max_cache_shape below, on the accessor 4.x remote
-                # code actually calls: it treats any non-None cap as real and crops the mask with
-                # attention_mask[:, -max_cache_length:], so -1 slices off the FIRST token and the
-                # mask ends up one narrower than input_ids. Only DynamicCache is overridden; the
-                # native callers that do arithmetic on the result are all StaticCache-guarded.
-                length = origin_get_max_length(self, *args, **kwargs)
-                return None if length == -1 else length
-
-            get_max_length._swift_unbounded_none = True
-            DynamicCache.get_max_length = get_max_length
-
-        if (hasattr(DynamicCache, 'get_max_cache_shape')
-                and not getattr(DynamicCache.get_max_cache_shape, '_swift_unbounded_none', False)):
-            origin_get_max_cache_shape = DynamicCache.get_max_cache_shape
+        max_cache_shape = getattr(DynamicCache, 'get_max_cache_shape', None)
+        if max_cache_shape is not None and not getattr(max_cache_shape, '_swift_unbounded_none', False):
+            origin_get_max_cache_shape = max_cache_shape
 
             def get_max_cache_shape(self, *args, **kwargs):
                 # 5.x reports "unbounded" as -1 where 4.x returned None. 4.x remote code treats any
@@ -1048,6 +1033,26 @@ class ModelLoader:
 
             get_max_cache_shape._swift_unbounded_none = True
             DynamicCache.get_max_cache_shape = get_max_cache_shape
+
+        get_max_length = getattr(DynamicCache, 'get_max_length', None)
+        if get_max_length is None and max_cache_shape is not None:
+            # Transformers 5.x removed the legacy name but kept the equivalent shape accessor.
+            # Expose the already-normalized accessor under the old name that 4.x remote code calls.
+            DynamicCache.get_max_length = DynamicCache.get_max_cache_shape
+        elif get_max_length is not None and not getattr(get_max_length, '_swift_unbounded_none', False):
+            origin_get_max_length = get_max_length
+
+            def get_max_length(self, *args, **kwargs):
+                # Same -1 -> None contract as get_max_cache_shape above, on the accessor 4.x remote
+                # code actually calls: it treats any non-None cap as real and crops the mask with
+                # attention_mask[:, -max_cache_length:], so -1 slices off the FIRST token and the
+                # mask ends up one narrower than input_ids. Only DynamicCache is overridden; the
+                # native callers that do arithmetic on the result are all StaticCache-guarded.
+                length = origin_get_max_length(self, *args, **kwargs)
+                return None if length == -1 else length
+
+            get_max_length._swift_unbounded_none = True
+            DynamicCache.get_max_length = get_max_length
 
         if not hasattr(DynamicCache, 'seen_tokens'):
             # 4.x remote code reads cache.seen_tokens for the past length; 5.x dropped the attribute
