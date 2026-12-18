@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from .base import ModelArch, ModelLoader, register_model
+import torch
 
 
 def _whisper_attention_compat(module, args, output):
@@ -9,6 +10,15 @@ def _whisper_attention_compat(module, args, output):
     if isinstance(output, tuple) and len(output) == 2:
         return (*output, None)
     return output
+
+
+def _align_resampler_input_dtype(module, args):
+    if not args or not torch.is_tensor(args[0]):
+        return None
+    weight = getattr(getattr(module, 'kv_proj', None), 'weight', None)
+    if weight is None or args[0].dtype == weight.dtype:
+        return None
+    return (args[0].to(dtype=weight.dtype), *args[1:])
 
 
 @register_model
@@ -186,7 +196,16 @@ class MiniCPMO4_5Loader(MiniCPMOLoader):
     def process_model(self, model):
         model = super().process_model(model)
         self._install_whisper_attention_compat(model)
+        self._install_resampler_dtype_compat(model)
         return model
+
+    @staticmethod
+    def _install_resampler_dtype_compat(model):
+        resampler = getattr(model, 'resampler', None)
+        if resampler is None or getattr(resampler, '_swift_resampler_dtype_compat', False):
+            return
+        resampler.register_forward_pre_hook(_align_resampler_input_dtype)
+        resampler._swift_resampler_dtype_compat = True
 
     @staticmethod
     def _install_whisper_attention_compat(model):
