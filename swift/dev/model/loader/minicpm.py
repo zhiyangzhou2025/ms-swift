@@ -162,6 +162,7 @@ class MiniCPMO4_5Loader(MiniCPMOLoader):
     """
 
     model_type = 'minicpmo4_5'
+    keeps_rope_parameters = True
     architectures = []
     template = 'minicpmo4_5'
     requires = ['timm', 'transformers==4.51.3', 'decord', 'soundfile', 'minicpmo-utils==1.0.6']
