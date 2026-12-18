@@ -4,6 +4,13 @@ from __future__ import annotations
 from .base import ModelArch, ModelLoader, register_model
 
 
+def _whisper_attention_compat(module, args, output):
+    """Append the legacy no-cache third value when Transformers 5 returns a two-item attention tuple."""
+    if isinstance(output, tuple) and len(output) == 2:
+        return (*output, None)
+    return output
+
+
 @register_model
 class MiniCPMVLoader(ModelLoader):
     """MiniCPM-V (v1/v2): remote-code ``MiniCPMV``. The resampler is force-aligned to the model dtype,
@@ -175,6 +182,26 @@ class MiniCPMO4_5Loader(MiniCPMOLoader):
         remote_cls.__init__ = init_with_post_init
         remote_cls._swift_minicpmo_post_init = True
         return model_cls
+
+    def process_model(self, model):
+        model = super().process_model(model)
+        self._install_whisper_attention_compat(model)
+        return model
+
+    @staticmethod
+    def _install_whisper_attention_compat(model):
+        """MiniCPMWhisperEncoderLayer still unpacks three attention outputs; Transformers 5 returns two."""
+        apm = getattr(model, 'apm', None)
+        if apm is None:
+            return
+        for layer in apm.modules():
+            if type(layer).__name__ != 'MiniCPMWhisperEncoderLayer':
+                continue
+            attention = getattr(layer, 'self_attn', None)
+            if attention is None or getattr(attention, '_swift_whisper_attention_compat', False):
+                continue
+            attention.register_forward_hook(_whisper_attention_compat)
+            attention._swift_whisper_attention_compat = True
 
 
 # ============================ MiniCPM text families ============================
